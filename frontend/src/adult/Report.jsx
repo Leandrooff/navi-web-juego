@@ -125,17 +125,20 @@ const REPORT_STYLES = `
   }
 `;
 
-export default function Report({ child }) {
+export default function Report({ child, story = null, showCover = false, variant = 'classic' }) {
+  const modern = variant === 'modern';
+  const [view, setView] = useState('summary');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
   const [result, setResult] = useState(null);
   const activeRequest = useRef(null);
   const reportElement = useRef(null);
+  const storyId = story?.id ?? '';
   const invalidDate = [from, to].some(value => value && !/^\d{4}-\d{2}-\d{2}$/.test(value));
   const reversedRange = Boolean(from && to && from > to);
   const invalidRange = invalidDate || reversedRange;
-  const key = JSON.stringify([child.id, from, to, page]);
+  const key = JSON.stringify([child.id, storyId, from, to, page]);
   const current = result?.key === key ? result : null;
   const busy = !current || current.busy;
   const report = current?.report;
@@ -157,6 +160,7 @@ export default function Report({ child }) {
       const params = new URLSearchParams({ page: String(page) });
       if (from) params.set('from', from);
       if (to) params.set('to', to);
+      if (storyId) params.set('story_id', String(storyId));
       const base = '/child-profiles/' + child.id;
       const [history, totals] = await Promise.all([
         request(base + '/history?' + params, { signal: controller.signal }),
@@ -174,7 +178,11 @@ export default function Report({ child }) {
         status: failure.status, error: failure.message });
       return null;
     }
-  }, [child.id, from, to, page, key, invalidRange]);
+  }, [child.id, storyId, from, to, page, key, invalidRange]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [storyId]);
 
   useEffect(() => {
     load();
@@ -192,6 +200,22 @@ export default function Report({ child }) {
     ? 'Período de inicio: ' + (from ? filterDate(from) : 'sin límite inicial')
       + ' — ' + (to ? filterDate(to) : 'sin límite final')
     : 'Período de inicio: todas las fechas';
+
+  const overview = (
+    <>
+      {progress && (
+        <>
+          <div className="stats" aria-label="Totales acumulados del perfil">
+            <div><Icon name="book" /><strong>{progress.completed}</strong><span>Aventuras completadas</span></div>
+            <div><Icon name="star" /><strong>{progress.stars}</strong><span>Estrellas de participación</span></div>
+            <div><Icon name="leaf" /><strong>{progress.attempts}</strong><span>Recorridos iniciados</span></div>
+          </div>
+          <p className="muted">Totales acumulados del perfil. Los filtros se aplican al historial.</p>
+        </>
+      )}
+      <p className="muted">Estos registros describen la participación y el recorrido. Las decisiones no son una calificación ni un diagnóstico.</p>
+    </>
+  );
 
   async function exportPage() {
     const fresh = await load();
@@ -233,30 +257,33 @@ export default function Report({ child }) {
   }
 
   return (
-    <section className="report navi-progress-report" ref={reportElement} aria-busy={busy}>
+    <section className={'report navi-progress-report' + (modern ? ' report-modern' : '')} ref={reportElement} aria-busy={busy}>
       <style>{REPORT_STYLES}</style>
       <div className="report-title">
         {!denied && <Avatar name={child.avatar} color={child.navi_color} />}
         <div>
           <span className="eyebrow">CUADERNO DE AVENTURAS</span>
           <h2>{denied ? 'Informe no disponible' : 'El camino de ' + child.nickname}</h2>
+          {modern && !denied && <p className="report-subtitle">{child.age} años · {story?.title || 'Todas las aventuras'}</p>}
         </div>
-        <button type="button" className="outline-button" disabled={busy || !report || Boolean(error)} onClick={printReport}>
+        {!modern && <button type="button" className="outline-button" disabled={busy || !report || Boolean(error)} onClick={printReport}>
           <Icon name="book" />Imprimir informe
-        </button>
+        </button>}
       </div>
-      <ErrorNotice error={error} retry={load} />
-      {progress && (
-        <>
-          <div className="stats" aria-label="Totales acumulados del perfil">
-            <div><Icon name="book" /><strong>{progress.completed}</strong><span>Aventuras completadas</span></div>
-            <div><Icon name="star" /><strong>{progress.stars}</strong><span>Estrellas de participación</span></div>
-            <div><Icon name="leaf" /><strong>{progress.attempts}</strong><span>Recorridos iniciados</span></div>
-          </div>
-          <p className="muted">Totales acumulados del perfil. El filtro de fechas se aplica al historial.</p>
-        </>
+      {modern && (
+        <div className="report-view-switch" role="group" aria-label="Vista del informe">
+          <button type="button" aria-pressed={view === 'summary'} onClick={() => setView('summary')}>Resumen</button>
+          <button type="button" aria-pressed={view === 'journeys'} onClick={() => setView('journeys')}>Recorridos</button>
+        </div>
       )}
-      <p className="muted">Estos registros describen la participación y el recorrido. Las decisiones no son una calificación ni un diagnóstico.</p>
+      <ErrorNotice error={error} retry={load} />
+      {report && showCover && !modern && (
+        <div className={'report-story-cover' + (story ? '' : ' all-stories')}>
+          <img src={story?.cover_path || '/art/world.png'} alt="" />
+          {story && <h3>{story.title}</h3>}
+        </div>
+      )}
+      {!modern && overview}
       <form className="report-filters" onSubmit={event => event.preventDefault()}>
         <label>
           Desde
@@ -267,15 +294,21 @@ export default function Report({ child }) {
           <input type="date" min={from || undefined} value={to}
             onChange={event => { setTo(event.target.value); setPage(1); }} />
         </label>
+        {modern && <button type="button" className="outline-button report-print-action"
+          disabled={busy || !report || Boolean(error)} onClick={printReport}>
+          <Icon name="book" size={17} />Imprimir informe
+        </button>}
         <button type="button" className="outline-button" disabled={busy || !report?.data.length || Boolean(error)} onClick={exportPage}>
           Exportar esta página CSV
         </button>
       </form>
+      {modern && <div className="report-overview" hidden={view === 'journeys'}>{overview}</div>}
       {busy && !invalidRange && <Loading text="Consultando el informe…" />}
       {report && (
         <>
           <p className="report-period">
             {period}
+            {story && <span>Aventura: {story.title}</span>}
             <span>Horas en Bolivia (UTC-4).</span>
             <span className="report-print-page">Página {page} de {report.last_page}. Incluye los recorridos de esta página del historial.</span>
           </p>
@@ -288,7 +321,7 @@ export default function Report({ child }) {
                 ?? progress?.endings?.find(item => item.ending_key === session.ending_key)?.title
                 ?? session.ending_key;
               return (
-                <details key={session.id} className="session-record">
+                <details key={session.id} className="session-record" data-status={session.status}>
                   <summary>
                     <Icon name={session.status === 'completed' ? 'star' : 'book'} />
                     <span>
@@ -298,28 +331,31 @@ export default function Report({ child }) {
                     </span>
                     <span className="status-pill">{SESSION_STATUS[session.status] ?? session.status}</span>
                   </summary>
-                  <ol>
-                    {decisions.map(decision => (
-                      <li key={decision.id}>
-                        <small>{personalize(decision.scene_title)}</small>
-                        <strong>{personalize(decision.choice_text)}</strong>
-                        <p>{personalize(decision.consequence_text)}</p>
-                      </li>
-                    ))}
-                  </ol>
-                  {!decisions.length && <p>Todavía no hay decisiones en este recorrido.</p>}
-                  {session.ending_key && <p className="report-ending"><strong>Final: </strong>{personalize(ending)}</p>}
-                  {memories.length > 0 && (
-                    <details className="report-memories">
-                      <summary>Recuerdos y aprendizajes ({memories.length})</summary>
-                      {memories.map(memory => (
-                        <p key={memory.id}>
-                          <time>{localDate(memory.earned_at)}</time>
-                          <strong>{personalize(memory.title)}</strong> · {personalize(memory.description)}
-                        </p>
+                  <div className="session-content">
+                    {modern && decisions.length > 0 && <h3 className="report-decisions-title">Decisiones del recorrido</h3>}
+                    <ol>
+                      {decisions.map(decision => (
+                        <li key={decision.id}>
+                          <small>{personalize(decision.scene_title)}</small>
+                          <strong>{personalize(decision.choice_text)}</strong>
+                          <p>{personalize(decision.consequence_text)}</p>
+                        </li>
                       ))}
-                    </details>
-                  )}
+                    </ol>
+                    {!decisions.length && <p>Todavía no hay decisiones en este recorrido.</p>}
+                    {session.ending_key && <p className="report-ending"><strong>Final: </strong>{personalize(ending)}</p>}
+                    {memories.length > 0 && (
+                      <details className="report-memories">
+                        <summary>Recuerdos y aprendizajes ({memories.length})</summary>
+                        {memories.map(memory => (
+                          <p key={memory.id}>
+                            <time>{localDate(memory.earned_at)}</time>
+                            <strong>{personalize(memory.title)}</strong> · {personalize(memory.description)}
+                          </p>
+                        ))}
+                      </details>
+                    )}
+                  </div>
                 </details>
               );
             })}
